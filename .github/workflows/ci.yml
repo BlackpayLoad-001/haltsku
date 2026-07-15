@@ -1,0 +1,104 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: "3.13"
+  POSTGRES_VERSION: "17"
+  REDIS_VERSION: "7"
+
+jobs:
+  lint:
+    name: Lint & Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install dependencies
+        run: |
+          pip install poetry
+          poetry config virtualenvs.create false
+          poetry install --only dev
+      - name: Run Ruff
+        run: ruff check backend/
+      - name: Run Black check
+        run: black --check backend/
+      - name: Run mypy
+        run: mypy backend/
+
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg${{ env.POSTGRES_VERSION }}
+        env:
+          POSTGRES_DB: haltsku_test_db
+          POSTGRES_USER: haltsku
+          POSTGRES_PASSWORD: haltsku_secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:${{ env.REDIS_VERSION }}-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install dependencies
+        run: |
+          pip install poetry
+          poetry config virtualenvs.create false
+          poetry install
+      - name: Run unit tests
+        env:
+          DATABASE_URL: postgresql+asyncpg://haltsku:haltsku_secret@localhost:5432/haltsku_test_db
+          REDIS_URL: redis://localhost:6379/0
+          CELERY_BROKER_URL: redis://localhost:6379/1
+          CELERY_RESULT_BACKEND: redis://localhost:6379/2
+          SECRET_KEY: ${{ secrets.SECRET_KEY || 'test-secret-key-at-least-32-chars' }}
+          JWT_SECRET_KEY: ${{ secrets.JWT_SECRET_KEY || 'test-jwt-secret-key-at-least-32-chars' }}
+          ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY || 'test-encryption-key-at-least32c' }}
+        run: |
+          pytest backend/tests/unit/ -v --tb=short
+      - name: Run integration tests
+        env:
+          DATABASE_URL: postgresql+asyncpg://haltsku:haltsku_secret@localhost:5432/haltsku_test_db
+          REDIS_URL: redis://localhost:6379/0
+          CELERY_BROKER_URL: redis://localhost:6379/1
+          CELERY_RESULT_BACKEND: redis://localhost:6379/2
+          SECRET_KEY: ${{ secrets.SECRET_KEY || 'test-secret-key-at-least-32-chars' }}
+          JWT_SECRET_KEY: ${{ secrets.JWT_SECRET_KEY || 'test-jwt-secret-key-at-least-32-chars' }}
+          ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY || 'test-encryption-key-at-least32c' }}
+        run: |
+          pytest backend/tests/integration/ -v --tb=short
+
+  build:
+    name: Build Docker Image
+    runs-on: ubuntu-latest
+    needs: [lint, test]
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t haltsku:${{ github.sha }} .
+      - name: Test Docker image
+        run: docker run --rm haltsku:${{ github.sha }} python -c "from backend.app.main import app; print('Import OK')"

@@ -39,8 +39,9 @@ class DatabaseManager:
     async def initialize(self) -> None:
         """Create engine and session factory."""
         settings = get_settings()
+        db_url = str(settings.DATABASE_URL).split("?")[0]
         self._engine = create_async_engine(
-            str(settings.DATABASE_URL),
+            db_url,
             pool_size=settings.DATABASE_POOL_SIZE,
             max_overflow=settings.DATABASE_MAX_OVERFLOW,
             pool_timeout=settings.DATABASE_POOL_TIMEOUT,

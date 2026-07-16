@@ -15,7 +15,7 @@ async def seed_countries():
     from backend.app.models.recall import Country
     from sqlalchemy import select
 
-    db_manager.initialize()
+    await db_manager.initialize()
 
     countries = [
         ("United States", "US", "North America"),

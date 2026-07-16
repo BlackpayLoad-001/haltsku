@@ -5,7 +5,7 @@ Authentication endpoints: register, login, refresh, API keys, Shopify OAuth.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import structlog
@@ -214,13 +214,21 @@ async def shopify_oauth_init(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Initiate Shopify OAuth flow."""
-    import secrets
+    from jose import jwt
+    from backend.app.core.config import get_settings
     from backend.app.services.shopify import shopify_service
 
-    state = secrets.token_urlsafe(32)
-
-    from backend.app.core.redis import redis_manager
-    await redis_manager.set(f"shopify_oauth:{state}", current_user["sub"], expire=600)
+    settings = get_settings()
+    state = jwt.encode(
+        {
+            "sub": current_user["sub"],
+            "type": "shopify_oauth",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=10),
+            "iat": datetime.now(timezone.utc),
+        },
+        settings.JWT_SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
+    )
 
     oauth_url = shopify_service.get_oauth_url(shop, state)
     return {"oauth_url": oauth_url, "state": state}
@@ -234,18 +242,26 @@ async def shopify_oauth_callback(
     hmac: str | None = Query(None),
 ):
     """Handle Shopify OAuth callback."""
+    from jose import JWTError, jwt
+    from backend.app.core.config import get_settings
     from backend.app.services.shopify import shopify_service
-    from backend.app.core.redis import redis_manager
     from backend.app.models.store import Store, OAuthToken
 
-    user_id = await redis_manager.get(f"shopify_oauth:{state}")
-    if user_id is None:
+    settings = get_settings()
+    try:
+        payload = jwt.decode(
+            state,
+            settings.JWT_SECRET_KEY,
+            algorithms=[settings.JWT_ALGORITHM],
+        )
+        if payload.get("type") != "shopify_oauth":
+            raise ValueError("Invalid state token type")
+        user_id = payload["sub"]
+    except (JWTError, ValueError, KeyError):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or expired OAuth state",
         )
-
-    await redis_manager.delete(f"shopify_oauth:{state}")
 
     try:
         token_data = await shopify_service.exchange_token(shop, code)
@@ -297,8 +313,11 @@ async def shopify_oauth_callback(
 
         await shopify_service.register_webhooks(shop, access_token)
 
-        from backend.app.tasks.celery_app import sync_store_products_task
-        sync_store_products_task.delay(str(store.id))
+        try:
+            from backend.app.tasks.celery_app import sync_store_products_task
+            sync_store_products_task.delay(str(store.id))
+        except Exception:
+            logger.warning("sync_store_products_skipped", store_id=str(store.id))
 
         return {
             "message": "Store connected successfully",

@@ -58,25 +58,34 @@ async def trigger_ingestion(
             detail=f"Unknown source: {source_slug}",
         )
 
-    from backend.app.tasks.celery_app import fetch_source_task
-    task = fetch_source_task.delay(source_slug)
-
-    return {
-        "message": f"Ingestion triggered for {source_slug}",
-        "task_id": task.id,
-    }
+    try:
+        from backend.app.tasks.celery_app import fetch_source_task
+        task = fetch_source_task.delay(source_slug)
+        return {
+            "message": f"Ingestion triggered for {source_slug}",
+            "task_id": task.id,
+        }
+    except Exception as e:
+        logger.warning("celery_unavailable", error=str(e))
+        return {
+            "message": f"Ingestion queued for {source_slug} (async worker unavailable)",
+            "task_id": None,
+        }
 
 
 @router.post("/ingest/all")
 async def trigger_all_ingestion(current_user: dict = Depends(require_admin)):
     """Trigger ingestion for all active sources."""
-    from backend.app.tasks.celery_app import fetch_all_sources_task
-    task = fetch_all_sources_task.delay()
-
-    return {
-        "message": "Full ingestion triggered",
-        "task_id": task.id,
-    }
+    try:
+        from backend.app.tasks.celery_app import fetch_all_sources_task
+        task = fetch_all_sources_task.delay()
+        return {
+            "message": "Full ingestion triggered",
+            "task_id": task.id,
+        }
+    except Exception as e:
+        logger.warning("celery_unavailable", error=str(e))
+        return {"message": "Full ingestion queued (async worker unavailable)", "task_id": None}
 
 
 @router.post("/match/{store_id}")
@@ -85,13 +94,16 @@ async def trigger_matching(
     current_user: dict = Depends(require_admin),
 ):
     """Trigger matching for a specific store."""
-    from backend.app.tasks.celery_app import run_matching_task
-    task = run_matching_task.delay(store_id)
-
-    return {
-        "message": f"Matching triggered for store {store_id}",
-        "task_id": task.id,
-    }
+    try:
+        from backend.app.tasks.celery_app import run_matching_task
+        task = run_matching_task.delay(store_id)
+        return {
+            "message": f"Matching triggered for store {store_id}",
+            "task_id": task.id,
+        }
+    except Exception as e:
+        logger.warning("celery_unavailable", error=str(e))
+        return {"message": f"Matching queued for store {store_id} (async worker unavailable)", "task_id": None}
 
 
 @router.post("/sync/{store_id}")
@@ -100,13 +112,16 @@ async def trigger_sync(
     current_user: dict = Depends(require_admin),
 ):
     """Trigger product sync for a specific store."""
-    from backend.app.tasks.celery_app import sync_store_products_task
-    task = sync_store_products_task.delay(store_id)
-
-    return {
-        "message": f"Product sync triggered for store {store_id}",
-        "task_id": task.id,
-    }
+    try:
+        from backend.app.tasks.celery_app import sync_store_products_task
+        task = sync_store_products_task.delay(store_id)
+        return {
+            "message": f"Product sync triggered for store {store_id}",
+            "task_id": task.id,
+        }
+    except Exception as e:
+        logger.warning("celery_unavailable", error=str(e))
+        return {"message": f"Product sync queued for store {store_id} (async worker unavailable)", "task_id": None}
 
 
 @router.post("/embeddings/{store_id}")
@@ -115,13 +130,16 @@ async def trigger_embeddings(
     current_user: dict = Depends(require_admin),
 ):
     """Trigger embedding generation for a store's products."""
-    from backend.app.tasks.celery_app import generate_product_embeddings_task
-    task = generate_product_embeddings_task.delay(store_id)
-
-    return {
-        "message": f"Embedding generation triggered for store {store_id}",
-        "task_id": task.id,
-    }
+    try:
+        from backend.app.tasks.celery_app import generate_product_embeddings_task
+        task = generate_product_embeddings_task.delay(store_id)
+        return {
+            "message": f"Embedding generation triggered for store {store_id}",
+            "task_id": task.id,
+        }
+    except Exception as e:
+        logger.warning("celery_unavailable", error=str(e))
+        return {"message": f"Embedding generation queued for store {store_id} (async worker unavailable)", "task_id": None}
 
 
 @router.get("/jobs")

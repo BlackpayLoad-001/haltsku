@@ -22,9 +22,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings = get_settings()
 
     await db_manager.initialize()
-    await redis_manager.initialize()
+    try:
+        await redis_manager.initialize()
+    except Exception:
+        logger.warning("redis_unavailable", msg="Continuing without Redis")
 
     yield
 
-    await redis_manager.close()
+    try:
+        await redis_manager.close()
+    except Exception:
+        pass
     await db_manager.dispose()

@@ -5,6 +5,7 @@ Matching and recall check endpoints.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -33,6 +34,30 @@ async def check_recall(
     current_user: dict = Depends(get_current_active_user),
 ):
     """Check a product against all active recall records."""
+    org_id = current_user.get("org")
+    if org_id:
+        from backend.app.models.user import Organization
+        async with db_manager.session() as check_session:
+            org = await check_session.get(Organization, uuid.UUID(org_id))
+            if org and org.plan_type == "free":
+                now = datetime.now(timezone.utc)
+                first_of_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+                count_result = await check_session.execute(
+                    select(func.count()).select_from(
+                        select(MatchingResult).join(MatchingResult.store).filter(
+                            MatchingResult.store.has(organization_id=org.id),
+                            MatchingResult.matched_at >= first_of_month,
+                        ).subquery()
+                    )
+                )
+                monthly_count = count_result.scalar() or 0
+                if monthly_count >= 100:
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail="Free tier limit reached (100 recalls/month). Upgrade to continue.",
+                    )
+
     from backend.app.services.matching.engine import MatchingEngine
 
     engine = MatchingEngine()
@@ -76,7 +101,6 @@ async def check_recall(
 
     matches = await engine.match_product(product_data, recall_dicts)
 
-    from datetime import datetime, timezone
     match_responses = [
         MatchingResultResponse(
             product_id=uuid.UUID(m["product_id"]) if m["product_id"] != "manual-check" else uuid.uuid4(),
